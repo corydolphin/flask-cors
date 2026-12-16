@@ -65,6 +65,26 @@ class BlueprintExtensionTestCase(FlaskCorsTestCase):
         resp = self.get("/api/v2/ping", origin="http://bar.com")
         self.assertEqual(resp.headers.get(ACL_ORIGIN), "http://bar.com")
 
+    def test_blueprint_reconfigure_overwrites_previous(self):
+        """Reconfiguring CORS on a blueprint before registration should replace prior rules."""
+        bp = Blueprint("blueprint_reconf", __name__)
+
+        @bp.route("/api/v3/ping")
+        def ping_v3():
+            return "pong"
+
+        CORS(bp, origins="*")
+        CORS(bp, origins="http://allowed.com")
+
+        self.app = Flask(__name__)
+        self.app.register_blueprint(bp)
+
+        self.assertEqual(len(self.app.after_request_funcs.get("blueprint_reconf", [])), 1)
+        self.assertIsNone(self.get("/api/v3/ping", origin="http://evil.com").headers.get(ACL_ORIGIN))
+        self.assertEqual(
+            self.get("/api/v3/ping", origin="http://allowed.com").headers.get(ACL_ORIGIN), "http://allowed.com"
+        )
+
 
 if __name__ == "__main__":
     import unittest

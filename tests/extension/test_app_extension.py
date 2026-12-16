@@ -431,5 +431,103 @@ class AppExtensionPlusInPath(FlaskCorsTestCase):
         self.assertIsNone(response.headers.get(ACL_ORIGIN))
 
 
+class AppExtensionReconfigureTestCase(FlaskCorsTestCase):
+    def setUp(self):
+        self.app = Flask(__name__)
+
+        @self.app.route('/first')
+        def first():
+            return 'first'
+
+        @self.app.route('/second')
+        def second():
+            return 'second'
+
+        @self.app.route('/error')
+        def error():
+            raise RuntimeError('boom')
+
+    def test_reconfigure_overwrites_origins(self):
+        CORS(self.app, origins='*')
+        CORS(self.app, origins=r'https://.*\.mydomain\.com')
+
+        self.assertEqual(len(self.app.after_request_funcs.get(None, [])), 1)
+
+        disallowed = self.get('/first', origin='https://evil.com')
+        self.assertIsNone(disallowed.headers.get(ACL_ORIGIN))
+
+        allowed = self.get('/first', origin='https://sub.mydomain.com')
+        self.assertEqual(allowed.headers.get(ACL_ORIGIN), 'https://sub.mydomain.com')
+
+    def test_reconfigure_overwrites_resources(self):
+        CORS(self.app, resources={r'/first': {'origins': '*'}})
+        CORS(self.app, resources={r'/second': {'origins': 'http://allowed.com'}})
+
+        first_resp = self.get('/first', origin='http://allowed.com')
+        self.assertIsNone(first_resp.headers.get(ACL_ORIGIN))
+
+        second_resp = self.get('/second', origin='http://allowed.com')
+        self.assertEqual(second_resp.headers.get(ACL_ORIGIN), 'http://allowed.com')
+
+    def test_reconfigure_via_init_app_and_separate_apps(self):
+        other_app = Flask(__name__)
+
+        @other_app.route('/first')
+        def other_first():
+            return 'other'
+
+        cors = CORS(origins='*')
+        cors.init_app(self.app)
+        cors.init_app(other_app)
+        cors.init_app(self.app, origins='http://allowed.com')
+
+        self.assertIsNone(self.get('/first', origin='http://evil.com').headers.get(ACL_ORIGIN))
+        self.assertEqual(self.get('/first', origin='http://allowed.com').headers.get(ACL_ORIGIN), 'http://allowed.com')
+
+        with other_app.test_client() as client:
+            other_resp = client.get('/first', headers={'Origin': 'http://evil.com'})
+            self.assertEqual(other_resp.headers.get(ACL_ORIGIN), 'http://evil.com')
+
+    def test_reconfigure_exception_interception(self):
+        CORS(self.app, origins='*', intercept_exceptions=True)
+        CORS(self.app, origins='http://allowed.com', intercept_exceptions=True)
+
+        disallowed = self.get('/error', origin='http://evil.com')
+        self.assertEqual(disallowed.status_code, 500)
+        self.assertIsNone(disallowed.headers.get(ACL_ORIGIN))
+
+        allowed = self.get('/error', origin='http://allowed.com')
+        self.assertEqual(allowed.status_code, 500)
+        self.assertEqual(allowed.headers.get(ACL_ORIGIN), 'http://allowed.com')
+
+    def test_reconfigure_exception_interception_toggle(self):
+        @self.app.errorhandler(ValueError)
+        def handle_value_error(err):
+            return ('handled', 400)
+
+        CORS(self.app, origins='*', intercept_exceptions=False)
+        first_handler = self.app.handle_exception
+
+        CORS(self.app, origins='http://allowed.com', intercept_exceptions=True)
+        wrapped_handler = self.app.handle_exception
+        self.assertIsNot(wrapped_handler, first_handler)
+
+        CORS(self.app, origins='http://other.com', intercept_exceptions=True)
+        self.assertIs(self.app.handle_exception, wrapped_handler)
+
+        self.assertIsNone(self.get('/error', origin='http://allowed.com').headers.get(ACL_ORIGIN))
+        self.assertEqual(self.get('/error', origin='http://other.com').headers.get(ACL_ORIGIN), 'http://other.com')
+
+        with self.app.test_request_context('/error', headers={'Origin': 'http://other.com'}):
+            intercepted = self.app.handle_user_exception(ValueError('bad'))
+            self.assertEqual(intercepted.headers.get(ACL_ORIGIN), 'http://other.com')
+
+        CORS(self.app, origins='http://other.com', intercept_exceptions=False)
+        self.assertIs(self.app.handle_exception, wrapped_handler)
+        with self.app.test_request_context('/error', headers={'Origin': 'http://other.com'}):
+            passthrough = self.app.handle_user_exception(ValueError('bad'))
+            self.assertEqual(passthrough, ('handled', 400))
+
+
 if __name__ == "__main__":
     unittest.main()
