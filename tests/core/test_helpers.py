@@ -25,6 +25,20 @@ class InternalsTestCase(unittest.TestCase):
         self.assertTrue(try_match_pattern('www.com/foo', re.compile('www.com/fo*')))
         self.assertTrue(try_match_pattern('/foo', re.compile('/fo*')))
         self.assertFalse(try_match_pattern('/foo', re.compile('/Fo*')))
+        # Default (fullmatch=False) allows prefix matching (needed for resource paths).
+        self.assertTrue(try_match_pattern('/api/v1/users', re.compile(r'/api/*')))
+        # fullmatch=True requires the regex to match the entire value (used for origins).
+        origin_re = re.compile(r'https?://example\.com', re.IGNORECASE)
+        self.assertTrue(try_match_pattern('https://example.com', origin_re, fullmatch=True))
+        self.assertTrue(try_match_pattern('HTTPS://EXAMPLE.COM', origin_re, fullmatch=True))
+        self.assertFalse(try_match_pattern('https://example.com.evil.test', origin_re, fullmatch=True))
+        self.assertFalse(try_match_pattern('https://example.com\n', origin_re, fullmatch=True))
+        # Alternations must anchor every branch under fullmatch.
+        alt_re = re.compile(r'https://a\.example\.com|https://b\.example\.com', re.IGNORECASE)
+        self.assertTrue(try_match_any_pattern('https://a.example.com', [alt_re], fullmatch=True))
+        self.assertTrue(try_match_any_pattern('https://b.example.com', [alt_re], fullmatch=True))
+        self.assertFalse(try_match_any_pattern('https://a.example.com.evil.test', [alt_re], fullmatch=True))
+        self.assertFalse(try_match_any_pattern('https://b.example.com.evil.test', [alt_re], fullmatch=True))
 
     def test_flexible_str_str(self):
         self.assertEqual(flexible_str('Bar, Foo, Qux'), 'Bar, Foo, Qux')

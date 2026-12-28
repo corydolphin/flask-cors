@@ -1,6 +1,13 @@
 # Change Log
 
 ## Unreleased
+### Security
+* Address CVE-2026-160572 ([#417](https://github.com/corydolphin/flask-cors/issues/417)): regular expressions in `origins` now require a full match against the entire `Origin` header (`re.Pattern.fullmatch`) instead of a prefix match (`re.Pattern.match`). Previously, unanchored regex origins such as `r"https?://example\.com"` or `r"https://.*\.example\.com"` also accepted look-alike origins sharing that prefix (e.g., `https://example.com.evil.test`).
+  * **Migration note:** configurations that relied on prefix matching must be updated to match the whole origin. For example, `http://localhost:*` (which was treated as a regex matching `http://localhost` followed by zero or more colons and only matched ports via prefix matching) should be changed to `r"http://localhost:\d+"` or `r"http://localhost:.*"`.
+* Escape the `Origin` header with `%r` in debug logs for consistency with `request.path` logging.
+* Add `SECURITY.md` with private vulnerability disclosure instructions ([#341](https://github.com/corydolphin/flask-cors/issues/341)).
+
+### Other Changes
 * Fix `mypy --strict` rejecting `CORS(blueprint)` / `init_app(blueprint)`. The `app` parameter is now typed as `Flask | Blueprint | None`, restoring Blueprint support broken in 6.0.4 ([#410](https://github.com/corydolphin/flask-cors/issues/410)). A type-checking regression test guards this going forward.
 * Add full type annotations and a `py.typed` marker. The package now passes `mypy --strict`, checked in CI.
 * Type the keyword arguments to `CORS`, `init_app`, and `cross_origin` so invalid options are caught by type checkers.

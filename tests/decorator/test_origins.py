@@ -164,7 +164,7 @@ class OriginsTestCase(FlaskCorsTestCase):
     def test_regex_list(self):
         for parent in 'example.com', 'otherexample.com':
             for sub in letters:
-                domain = "http://{}.{}.com".format(sub, parent)
+                domain = "http://{}.{}".format(sub, parent)
                 for resp in self.iter_responses('/test_regex_list',
                                                 headers={'origin': domain}):
                     self.assertEqual(domain, resp.headers.get(ACL_ORIGIN))
@@ -198,6 +198,77 @@ class OriginsTestCase(FlaskCorsTestCase):
         logging.getLogger('flask_cors').level = logging.DEBUG
         resp = self.get('test_multiple_protocols', origin='https://example.com')
         self.assertEqual('https://example.com', resp.headers.get(ACL_ORIGIN))
+
+    def test_regex_matches_whole_origin(self):
+        '''
+            Regression test for CVE-2026-160572: origin regular expressions
+            must match the entire Origin header, not merely a prefix of it.
+        '''
+        for path, origin in (
+            ('/test_multiple_protocols', 'https://example.com.evil.test'),
+            ('/test_multiple_protocols', 'https://example.com:8443'),
+            ('/test_regex_list', 'http://a.example.com.evil.test'),
+            ('/test_regex_mixed_list', 'http://a.otherexample.com.evil.test'),
+        ):
+            for resp in self.iter_responses(path, origin=origin):
+                self.assertIsNone(resp.headers.get(ACL_ORIGIN))
+
+    def test_regex_fullmatch_with_credentials_and_alternation(self):
+        '''
+            Verify credentialed routes, alternations, pre-compiled regexes,
+            and explicitly anchored regexes all enforce whole-origin matching.
+        '''
+        app = Flask(__name__)
+
+        @app.route('/cred')
+        @cross_origin(origins=r"https?://example\.com", supports_credentials=True)
+        def cred():
+            return 'secret'
+
+        @app.route('/alt')
+        @cross_origin(origins=r"https://a\.example\.com|https://b\.example\.com", supports_credentials=True)
+        def alt():
+            return 'alt'
+
+        @app.route('/compiled')
+        @cross_origin(origins=re.compile(r"https://sub\d+\.example\.com"), supports_credentials=True)
+        def compiled():
+            return 'compiled'
+
+        @app.route('/anchored')
+        @cross_origin(origins=r"^https://example\.com$")
+        def anchored():
+            return 'anchored'
+
+        client = app.test_client()
+
+        # Allowed exact matches still succeed.
+        ok_cred = client.get('/cred', headers={'Origin': 'https://example.com'})
+        self.assertEqual(ok_cred.headers.get(ACL_ORIGIN), 'https://example.com')
+        self.assertEqual(ok_cred.headers.get(ACL_CREDENTIALS), 'true')
+
+        for good_alt in ('https://a.example.com', 'https://b.example.com'):
+            resp = client.get('/alt', headers={'Origin': good_alt})
+            self.assertEqual(resp.headers.get(ACL_ORIGIN), good_alt)
+            self.assertEqual(resp.headers.get(ACL_CREDENTIALS), 'true')
+
+        ok_compiled = client.get('/compiled', headers={'Origin': 'https://sub42.example.com'})
+        self.assertEqual(ok_compiled.headers.get(ACL_ORIGIN), 'https://sub42.example.com')
+
+        ok_anchored = client.get('/anchored', headers={'Origin': 'https://example.com'})
+        self.assertEqual(ok_anchored.headers.get(ACL_ORIGIN), 'https://example.com')
+
+        # Look-alike suffix origins must be rejected with no CORS or credential headers.
+        for path, evil_origin in (
+            ('/cred', 'https://example.com.evil.test'),
+            ('/alt', 'https://a.example.com.evil.test'),
+            ('/alt', 'https://b.example.com.evil.test'),
+            ('/compiled', 'https://sub42.example.com.evil.test'),
+            ('/anchored', 'https://example.com.evil.test'),
+        ):
+            resp = client.get(path, headers={'Origin': evil_origin})
+            self.assertIsNone(resp.headers.get(ACL_ORIGIN))
+            self.assertIsNone(resp.headers.get(ACL_CREDENTIALS))
 
 
 if __name__ == "__main__":

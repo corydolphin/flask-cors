@@ -48,19 +48,20 @@ def helloWorld():
 # Using CORS with Cookies
 
 By default, Flask-CORS does not allow cookies to be submitted across sites, since it has potential security implications.
-If you wish to enable cross-site cookies, you may wish to add some sort of [CSRF](http://en.wikipedia.org/wiki/Cross-site_request_forgery)
-protection to keep you and your users safe.
+If you wish to enable cross-site cookies, you should restrict `origins` to trusted domains and add [CSRF](https://en.wikipedia.org/wiki/Cross-site_request_forgery) protection to keep you and your users safe.
 
-To allow cookies or authenticated requests to be made cross origins, simply set the `supports_credentials` option to `True`. E.g.
+To allow cookies or authenticated requests to be made cross-origin, set `supports_credentials=True` alongside an explicit `origins` allowlist:
 
 ```py hl_lines="2 5"
-    from flask import Flask, session
-    from flask_cors import CORS
+from flask import Flask, session
+from flask_cors import CORS
 
-    app = Flask(__name__)
-    CORS(app, supports_credentials=True)
+app = Flask(__name__)
+CORS(app, origins=["https://example.com"], supports_credentials=True)
 
-    @app.route("/")
-    def helloWorld():
-      return "Hello, %s" % session['username']
+@app.route("/")
+def helloWorld():
+    return "Hello, %s" % session["username"]
 ```
+
+When passing regular expressions in `origins`, patterns must match the **entire** `Origin` header (full match, not a prefix). Remember to escape literal dots and use regular expression syntax rather than globs — for example, `r"https://.*\.example\.com"` or `r"http://localhost:\d+"`.

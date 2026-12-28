@@ -71,14 +71,20 @@ class CORS:
 
     :param origins:
         The origin, or list of origins to allow requests from.
-        The origin(s) may be regular expressions, case-sensitive strings,
-        or else an asterisk.
+        The origin(s) may be regular expressions, case-insensitive strings,
+        or else an asterisk. Regular expressions must match the entire
+        ``Origin`` header (not just a prefix).
 
         ..  note::
 
-            origins must include the schema and the port (if not port 80),
-            e.g.,
-            `CORS(app, origins=["http://localhost:8000", "https://example.com"])`.
+            Origins must include the scheme and the port (if not the default
+            port), e.g.,
+            ``CORS(app, origins=["http://localhost:8000", "https://example.com"])``.
+
+            When using regular expressions, escape literal dots and other
+            metacharacters (e.g., ``r"https://.*\\.example\\.com"`` rather than
+            ``r"https://.*.example.com"``), and do not use glob syntax such as
+            ``"http://localhost:*"`` (use ``r"http://localhost:\\d+"`` instead).
 
         Default : '*'
     :type origins: list, string or regex
@@ -156,7 +162,7 @@ class CORS:
         not present or has a value other than 'true', the response header
         `Access-Control-Allow-Private-Network` will not be set.
 
-        Default : True
+        Default : False
     :type allow_private_network: bool
     """
 
