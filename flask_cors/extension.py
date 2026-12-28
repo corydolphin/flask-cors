@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
 
@@ -26,6 +27,17 @@ if TYPE_CHECKING:
     from typing_extensions import Unpack
 
 LOG = logging.getLogger(__name__)
+_CORS_STATE_ATTR = "_flask_cors_state"
+
+
+@dataclass
+class _CorsAppState:
+    """Mutable per-application CORS registration state so repeated init_app calls overwrite prior config."""
+
+    resources: list[tuple[ResourcePattern, _ComputedCorsOptions]]
+    intercept_exceptions: bool
+    after_request_func: Callable[[Response], Response]
+    exceptions_wrapped: bool = False
 
 
 class CORS:
@@ -190,25 +202,45 @@ class CORS:
         resources_human = {get_regexp_pattern(pattern): opts for (pattern, opts) in resolved_resources}
         LOG.debug("Configuring CORS with resources: %s", resources_human)
 
-        cors_after_request = make_after_request_function(resolved_resources)
-        app.after_request(cors_after_request)
+        # Store mutable state on the target app/blueprint so repeated init_app
+        # calls overwrite the previous CORS configuration without stacking
+        # duplicate after_request hooks or exception wrappers.
+        app_any: Any = app
+        existing_state = getattr(app_any, _CORS_STATE_ATTR, None)
+        state: _CorsAppState
+        if isinstance(existing_state, _CorsAppState):
+            state = existing_state
+            state.resources[:] = resolved_resources
+            state.intercept_exceptions = options.intercept_exceptions
+        else:
+            resources_list = list(resolved_resources)
+            cors_after_request = make_after_request_function(resources_list)
+            state = _CorsAppState(
+                resources=resources_list,
+                intercept_exceptions=options.intercept_exceptions,
+                after_request_func=cors_after_request,
+            )
+            setattr(app_any, _CORS_STATE_ATTR, state)
+            app.after_request(cors_after_request)
 
         # Wrap exception handlers with cross_origin so error responses also
         # receive CORS headers. Blueprints have no ``handle_exception`` /
         # ``make_response``, so the ``hasattr`` guard skips them; the ``Any``
         # alias lets us read and reassign those Flask-only methods without
         # tripping mypy's attr-defined / method-assign checks for ``Blueprint``.
-        if options.intercept_exceptions and hasattr(app, "handle_exception"):
-            app_any: Any = app
+        if state.intercept_exceptions and not state.exceptions_wrapped and hasattr(app, "handle_exception"):
 
-            def _after_request_decorator(f: Callable[..., Any]) -> Callable[..., Response]:
-                def wrapped_function(*args: Any, **kwargs: Any) -> Response:
-                    return cors_after_request(app_any.make_response(f(*args, **kwargs)))
+            def _after_request_decorator(f: Callable[..., Any]) -> Callable[..., Any]:
+                def wrapped_function(*args: Any, **kwargs: Any) -> Any:
+                    if not state.intercept_exceptions:
+                        return f(*args, **kwargs)
+                    return state.after_request_func(app_any.make_response(f(*args, **kwargs)))
 
                 return wrapped_function
 
             app_any.handle_exception = _after_request_decorator(app_any.handle_exception)
             app_any.handle_user_exception = _after_request_decorator(app_any.handle_user_exception)
+            state.exceptions_wrapped = True
 
 
 def make_after_request_function(
