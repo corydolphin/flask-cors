@@ -136,10 +136,23 @@ class AppExtensionRegexp(FlaskCorsTestCase):
     def test_regex_list(self):
         for parent in 'example.com', 'otherexample.com':
             for sub in letters:
-                domain = "http://{}.{}.com".format(sub, parent)
+                domain = "http://{}.{}".format(sub, parent)
                 for resp in self.iter_responses('/test_regex_list',
                                                 headers={'origin': domain}):
                     self.assertEqual(domain, resp.headers.get(ACL_ORIGIN))
+
+    def test_regex_matches_whole_origin(self):
+        '''
+            Regression test for CVE-2026-160572: origin regular expressions
+            must match the entire Origin header, not merely a prefix of it.
+        '''
+        for path, origin in (
+            ('/test_regex_list', 'http://a.example.com.evil.test'),
+            ('/test_regex_mixed_list', 'http://a.otherexample.com.evil.test'),
+            ('/test_compiled_subdomain_regex', 'http://example1.com.evil.test'),
+        ):
+            for resp in self.iter_responses(path, origin=origin):
+                self.assertIsNone(resp.headers.get(ACL_ORIGIN))
 
     def test_regex_mixed_list(self):
         '''
@@ -429,6 +442,75 @@ class AppExtensionPlusInPath(FlaskCorsTestCase):
         response = self.client.get('/service%20path', headers={'Origin': 'http://foo.com'})
         self.assertEqual(response.status_code, 200)
         self.assertIsNone(response.headers.get(ACL_ORIGIN))
+
+
+class AppExtensionOriginFullmatch(FlaskCorsTestCase):
+    '''
+        Regression test for CVE-2026-160572:
+        Ensures origin regular expressions match the entire Origin header
+        while resource path regexes continue to allow prefix matching.
+    '''
+
+    def setUp(self):
+        self.app = Flask(__name__)
+        CORS(
+            self.app,
+            resources={
+                r'/api/*': {
+                    'origins': [
+                        r'https?://example\.com',
+                        r'https://.*\.example\.com',
+                        r'http://localhost:\d+',
+                    ],
+                    'supports_credentials': True,
+                },
+                r'/glob-like': {
+                    'origins': 'http://localhost:*',
+                    'supports_credentials': True,
+                },
+            },
+        )
+
+        @self.app.route('/api/v1/secret')
+        def secret():
+            return 'secret'
+
+        @self.app.route('/glob-like')
+        def glob_like():
+            return 'glob'
+
+        self.client = self.app.test_client()
+
+    def test_exact_matching_origins_allowed(self):
+        for origin in (
+            'https://example.com',
+            'http://example.com',
+            'https://app.example.com',
+            'http://localhost:5000',
+        ):
+            response = self.client.get('/api/v1/secret', headers={'Origin': origin})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers.get(ACL_ORIGIN), origin)
+            self.assertEqual(response.headers.get(ACL_CREDENTIALS), 'true')
+
+    def test_lookalike_prefix_origins_rejected(self):
+        for origin in (
+            'https://example.com.evil.test',
+            'https://app.example.com.evil.test',
+            'http://localhost:5000.evil.test',
+            'https://example.com:8443',
+        ):
+            response = self.client.get('/api/v1/secret', headers={'Origin': origin})
+            self.assertEqual(response.status_code, 200)
+            self.assertIsNone(response.headers.get(ACL_ORIGIN))
+            self.assertIsNone(response.headers.get(ACL_CREDENTIALS))
+
+    def test_glob_like_pattern_does_not_accept_lookalike(self):
+        for origin in ('http://localhost.evil.com', 'http://localhost:5000'):
+            response = self.client.get('/glob-like', headers={'Origin': origin})
+            self.assertEqual(response.status_code, 200)
+            self.assertIsNone(response.headers.get(ACL_ORIGIN))
+            self.assertIsNone(response.headers.get(ACL_CREDENTIALS))
 
 
 if __name__ == "__main__":
