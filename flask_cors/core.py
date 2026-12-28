@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, TypedDict, Union, cast
@@ -16,12 +16,16 @@ LOG = logging.getLogger(__name__)
 # pre-compiled regular expression.
 ResourcePattern = Union[str, "re.Pattern[str]"]
 
-# What a user may pass as ``resources``: a single pattern, a list of patterns,
-# or a mapping of pattern -> per-resource (raw) options.
+# What a user may pass as ``resources``: a single pattern, a sequence of
+# patterns, or a dictionary of pattern -> per-resource (raw) options.
+# The sequence is read-only. Dictionary key types are invariant, so include
+# both homogeneous key types as well as dictionaries containing mixed keys.
 ResourceSpec = Union[
     str,
     "re.Pattern[str]",
-    "list[ResourcePattern]",
+    Sequence[ResourcePattern],
+    "dict[str, dict[str, Any]]",
+    "dict[re.Pattern[str], dict[str, Any]]",
     "dict[ResourcePattern, dict[str, Any]]",
 ]
 
