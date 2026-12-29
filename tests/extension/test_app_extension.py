@@ -550,5 +550,41 @@ class AppExtensionMixedResourceRegexSorting(FlaskCorsTestCase):
         self.assertEqual(public_resp.headers.get(ACL_ORIGIN), 'https://evil.test')
 
 
+class AppExtensionNoDoubleDecoding(FlaskCorsTestCase):
+    '''
+        Werkzeug already percent-decodes request.path once; flask-cors must
+        not unquote it a second time and mismatch Flask's routing.
+    '''
+
+    def setUp(self):
+        self.app = Flask(__name__)
+        CORS(
+            self.app,
+            resources={
+                r'/api/public/*': {'origins': '*'},
+            },
+        )
+
+        @self.app.route('/api/<section>/<path:rest>')
+        def handler(section, rest):
+            return f'{section}:{rest}'
+
+        self.client = self.app.test_client()
+
+    def test_double_encoded_path_does_not_match_public_policy(self):
+        # Single-encoded /api/%70ublic/ok decodes once to /api/public/ok in both Flask and Flask-CORS.
+        resp_single = self.client.get('/api/%70ublic/ok', headers={'Origin': 'https://evil.test'})
+        self.assertEqual(resp_single.status_code, 200)
+        self.assertEqual(resp_single.get_data(as_text=True), 'public:ok')
+        self.assertEqual(resp_single.headers.get(ACL_ORIGIN), 'https://evil.test')
+
+        # Double-encoded /api/%2570ublic/secret decodes once in Flask to section='%70ublic',
+        # so it must NOT match /api/public/* in Flask-CORS.
+        resp_double = self.client.get('/api/%2570ublic/secret', headers={'Origin': 'https://evil.test'})
+        self.assertEqual(resp_double.status_code, 200)
+        self.assertEqual(resp_double.get_data(as_text=True), '%70ublic:secret')
+        self.assertIsNone(resp_double.headers.get(ACL_ORIGIN))
+
+
 if __name__ == "__main__":
     unittest.main()
