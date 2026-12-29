@@ -100,6 +100,19 @@ class InternalsTestCase(unittest.TestCase):
             ['/foo', re.compile(r'/api/v1/.*'), re.compile(r'/.*')]
         )
 
+    def test_parse_resources_mixed_compiled_and_string_regexes(self):
+        resources = parse_resources({
+            re.compile(r'/.*'): {'origins': '*'},
+            r'/api/v1/admin/*': {'origins': 'https://admin.example.com'},
+            re.compile(r'/api/.*'): {'origins': 'https://api.example.com'},
+            '/api/v1/admin/exact': {'origins': 'https://exact.example.com'},
+        })
+
+        self.assertEqual(
+            [get_regexp_pattern(r[0]) for r in resources],
+            ['/api/v1/admin/exact', r'/api/v1/admin/*', r'/api/.*', r'/.*'],
+        )
+
     def test_probably_regex(self):
         self.assertTrue(probably_regex("http://*.example.com"))
         self.assertTrue(probably_regex("*"))
