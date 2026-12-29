@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import posixpath
 from typing import TYPE_CHECKING, Any
 
 from flask import Blueprint, Flask, Response, request
@@ -216,6 +217,30 @@ class CORS:
             app_any.handle_user_exception = _after_request_decorator(app_any.handle_user_exception)
 
 
+def _normalize_path(path: str) -> str:
+    """
+    Collapse dot segments (``.`` and ``..``) and redundant slashes in a URL
+    path before matching against CORS resource rules, preserving any trailing
+    slash so directory-style resource patterns still match.
+    """
+    if not path:
+        return path
+    normalized = posixpath.normpath(path)
+    # POSIX preserves a leading double slash ('//'); collapse it to '/'.
+    if normalized.startswith("//"):
+        normalized = "/" + normalized.lstrip("/")
+    if path.endswith("/") and not normalized.endswith("/"):
+        normalized += "/"
+    return normalized
+
+
+def _match_resource(
+    path: str,
+    resources: list[tuple[ResourcePattern, _ComputedCorsOptions]],
+) -> tuple[ResourcePattern, _ComputedCorsOptions] | None:
+    return next((pair for pair in resources if try_match_pattern(path, pair[0], caseSensitive=True)), None)
+
+
 def make_after_request_function(
     resources: list[tuple[ResourcePattern, _ComputedCorsOptions]],
 ) -> Callable[[Response], Response]:
@@ -224,19 +249,31 @@ def make_after_request_function(
         if resp.headers is not None and resp.headers.get(ACL_ORIGIN):
             LOG.debug("CORS have been already evaluated, skipping")
             return resp
-        # Werkzeug already percent-decodes request.path once; calling unquote()
-        # again would double-decode it and diverge from Flask's routing.
-        normalized_path = request.path
-        for res_regex, res_options in resources:
-            if try_match_pattern(normalized_path, res_regex, caseSensitive=True):
-                LOG.debug(
-                    "Request to '%r' matches CORS resource '%s'. Using options: %s",
-                    request.path,
-                    get_regexp_pattern(res_regex),
-                    res_options,
-                )
-                set_cors_headers(resp, res_options)
-                break
+        # Werkzeug already percent-decodes request.path once (do not unquote
+        # again). Normalize dot segments and fail closed if raw and normalized
+        # paths resolve to different CORS rules: static file handlers resolve
+        # '..' on disk, whereas Flask '<path:...>' routes match the raw path,
+        # so disagreeing rules indicate a traversal bypass.
+        raw_path = request.path
+        normalized_path = _normalize_path(raw_path)
+        matched = _match_resource(normalized_path, resources)
+        if matched is not None and normalized_path != raw_path and _match_resource(raw_path, resources) is not matched:
+            LOG.debug(
+                "Request path %r normalizes to %r and matches a different CORS resource rule; skipping CORS headers",
+                raw_path,
+                normalized_path,
+            )
+            return resp
+
+        if matched is not None:
+            res_regex, res_options = matched
+            LOG.debug(
+                "Request to '%r' matches CORS resource '%s'. Using options: %s",
+                request.path,
+                get_regexp_pattern(res_regex),
+                res_options,
+            )
+            set_cors_headers(resp, res_options)
         else:
             LOG.debug("No CORS rule matches")
         return resp
