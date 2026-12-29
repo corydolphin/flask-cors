@@ -586,5 +586,107 @@ class AppExtensionNoDoubleDecoding(FlaskCorsTestCase):
         self.assertIsNone(resp_double.headers.get(ACL_ORIGIN))
 
 
+class AppExtensionDotSegmentNormalization(FlaskCorsTestCase):
+    '''
+        Regression test completing CVE-2020-25032:
+        Both forward dot-segment traversal (e.g. static files) and reverse
+        traversal (e.g. <path:...> routes) must fail closed when raw and
+        normalized paths match different CORS resource rules.
+    '''
+
+    def test_encoded_dot_segments_cannot_read_private_static_file_with_cors(self):
+        import os
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            os.makedirs(os.path.join(tmpdir, 'public'))
+            os.makedirs(os.path.join(tmpdir, 'private'))
+            with open(os.path.join(tmpdir, 'public', 'ok.txt'), 'w', encoding='utf-8') as f:
+                f.write('PUBLIC')
+            with open(os.path.join(tmpdir, 'private', 'secret.txt'), 'w', encoding='utf-8') as f:
+                f.write('TOPSECRET')
+
+            app = Flask(__name__, static_folder=tmpdir, static_url_path='/files')
+            CORS(
+                app,
+                resources={
+                    r'/files/public/*': {'origins': 'https://evil.test', 'supports_credentials': True},
+                },
+            )
+            client = app.test_client()
+
+            # Legitimate public file still gets CORS headers.
+            ok_resp = client.get('/files/public/ok.txt', headers={'Origin': 'https://evil.test'})
+            self.assertEqual(ok_resp.status_code, 200)
+            self.assertEqual(ok_resp.headers.get(ACL_ORIGIN), 'https://evil.test')
+            self.assertEqual(ok_resp.headers.get(ACL_CREDENTIALS), 'true')
+
+            # Traversal via literal or percent-encoded dot segments resolves to
+            # /files/private/secret.txt and must NOT receive /files/public/* CORS headers.
+            for traversal_path in (
+                '/files/public/../private/secret.txt',
+                '/files/public/%2e%2e/private/secret.txt',
+                '/files/public/%2E%2E/private/secret.txt',
+                '/files/public/./../private/secret.txt',
+                '//files/public/%2e%2e/private/secret.txt',
+            ):
+                resp = client.get(traversal_path, headers={'Origin': 'https://evil.test'})
+                self.assertIsNone(resp.headers.get(ACL_ORIGIN), f'unexpected ACAO for {traversal_path}')
+                self.assertIsNone(resp.headers.get(ACL_CREDENTIALS), f'unexpected ACAC for {traversal_path}')
+
+                preflight = client.options(
+                    traversal_path,
+                    headers={
+                        'Origin': 'https://evil.test',
+                        'Access-Control-Request-Method': 'GET',
+                    },
+                )
+                self.assertIsNone(preflight.headers.get(ACL_ORIGIN), f'unexpected preflight ACAO for {traversal_path}')
+                self.assertIsNone(preflight.headers.get(ACL_CREDENTIALS), f'unexpected preflight ACAC for {traversal_path}')
+
+    def test_reverse_traversal_on_private_path_route_fails_closed(self):
+        app = Flask(__name__)
+        CORS(
+            app,
+            resources={
+                r'/api/public/*': {'origins': 'https://evil.test', 'supports_credentials': True},
+                r'/api/private/*': {'origins': 'https://trusted.example'},
+            },
+        )
+
+        @app.route('/api/private/<path:sub>')
+        def private_handler(sub):
+            return f'private:{sub}'
+
+        @app.route('/api/public/<path:sub>')
+        def public_handler(sub):
+            return f'public:{sub}'
+
+        client = app.test_client()
+
+        # Flask routes /api/private/%2e%2e/public/anything to private_handler,
+        # while the normalized path is /api/public/anything. Because raw and
+        # normalized paths resolve to different CORS rules, CORS must fail closed.
+        resp = client.get('/api/private/%2e%2e/public/anything', headers={'Origin': 'https://evil.test'})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.get_data(as_text=True), 'private:../public/anything')
+        self.assertIsNone(resp.headers.get(ACL_ORIGIN))
+        self.assertIsNone(resp.headers.get(ACL_CREDENTIALS))
+
+    def test_normalize_path_edge_cases(self):
+        from flask_cors.extension import _normalize_path
+
+        self.assertEqual(_normalize_path(''), '')
+        self.assertEqual(_normalize_path('/'), '/')
+        self.assertEqual(_normalize_path('//'), '/')
+        self.assertEqual(_normalize_path('/api/'), '/api/')
+        self.assertEqual(_normalize_path('/api/./'), '/api/')
+        self.assertEqual(_normalize_path('/api/..'), '/')
+        self.assertEqual(_normalize_path('/api/../'), '/')
+        self.assertEqual(_normalize_path('/files/public/../private/secret.txt'), '/files/private/secret.txt')
+        self.assertEqual(_normalize_path('//files/public/../private/secret.txt'), '/files/private/secret.txt')
+        self.assertEqual(_normalize_path('/files/public/../private/'), '/files/private/')
+
+
 if __name__ == "__main__":
     unittest.main()
