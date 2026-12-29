@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import logging
 from typing import TYPE_CHECKING, Any
-from urllib.parse import unquote
 
 from flask import Blueprint, Flask, Response, request
 
@@ -225,7 +224,9 @@ def make_after_request_function(
         if resp.headers is not None and resp.headers.get(ACL_ORIGIN):
             LOG.debug("CORS have been already evaluated, skipping")
             return resp
-        normalized_path = unquote(request.path)
+        # Werkzeug already percent-decodes request.path once; calling unquote()
+        # again would double-decode it and diverge from Flask's routing.
+        normalized_path = request.path
         for res_regex, res_options in resources:
             if try_match_pattern(normalized_path, res_regex, caseSensitive=True):
                 LOG.debug(
