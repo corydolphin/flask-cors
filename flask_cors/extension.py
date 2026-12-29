@@ -15,7 +15,6 @@ from .core import (
     get_regexp_pattern,
     merge_options,
     parse_resources,
-    serialize_options,
     set_cors_headers,
     try_match_pattern,
 )
@@ -116,7 +115,10 @@ class CORS:
         `Access-Control-Allow-Credentials` header in responses. This allows
         cookies and credentials to be submitted across domains.
 
-        :note: This option cannot be used in conjunction with a '*' origin
+        **Warning:** Always specify an explicit ``origins`` allowlist when
+        enabling ``supports_credentials=True``. Leaving ``origins`` at the
+        default ``'*'`` reflects arbitrary request ``Origin`` headers with
+        credentials (and raises ``ValueError`` if ``send_wildcard=True``).
 
         Default : False
     :type supports_credentials: bool
@@ -175,7 +177,7 @@ class CORS:
         # The resources and options may be specified in the App Config, the CORS constructor
         # or the kwargs to the call to init_app.
         merged = merge_options(app, self._options, kwargs)
-        options = serialize_options(merged)
+        intercept_exceptions = bool(merged.get("intercept_exceptions"))
 
         # Flatten our resources into a list of the form
         # (pattern_or_regexp, dictionary_of_raw_options). ``resources`` is a raw
@@ -185,11 +187,17 @@ class CORS:
 
         # Compute the options for each resource from the raw inputs (defaults,
         # app config, constructor kwargs, init_app kwargs) plus the per-resource
-        # overrides. Re-merging the raw inputs rather than the already-resolved
-        # ``options`` avoids re-normalizing compiled regexes.
+        # overrides.
         resolved_resources: list[tuple[ResourcePattern, _ComputedCorsOptions]] = [
             (pattern, get_cors_options(app, self._options, kwargs, opts)) for (pattern, opts) in resources
         ]
+
+        if any(opts.supports_credentials and opts.allow_all_origins for _, opts in resolved_resources):
+            LOG.warning(
+                "Using supports_credentials=True with wildcard origins ('*' / '.*') reflects "
+                "arbitrary request Origin headers with credentials, which is insecure. "
+                "Specify an explicit list of trusted origins instead."
+            )
 
         # Create a human-readable form of these resources by converting the compiled
         # regular expressions into strings.
@@ -204,7 +212,7 @@ class CORS:
         # ``make_response``, so the ``hasattr`` guard skips them; the ``Any``
         # alias lets us read and reassign those Flask-only methods without
         # tripping mypy's attr-defined / method-assign checks for ``Blueprint``.
-        if options.intercept_exceptions and hasattr(app, "handle_exception"):
+        if intercept_exceptions and hasattr(app, "handle_exception"):
             app_any: Any = app
 
             def _after_request_decorator(f: Callable[..., Any]) -> Callable[..., Response]:

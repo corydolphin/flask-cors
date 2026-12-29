@@ -688,5 +688,41 @@ class AppExtensionDotSegmentNormalization(FlaskCorsTestCase):
         self.assertEqual(_normalize_path('/files/public/../private/'), '/files/private/')
 
 
+class AppExtensionWildcardCredentialsWarning(FlaskCorsTestCase):
+    '''
+        Log a warning when a resolved resource combines wildcard origins with
+        supports_credentials=True, without false positives when every resource
+        specifies explicit origins.
+    '''
+
+    def test_warns_for_default_wildcard_with_credentials(self):
+        app = Flask(__name__)
+        with self.assertLogs('flask_cors.extension', level='WARNING') as cm:
+            CORS(app, supports_credentials=True)
+        self.assertTrue(any('supports_credentials=True' in msg for msg in cm.output))
+
+    def test_no_warning_when_per_resource_origins_are_explicit(self):
+        import logging
+
+        records = []
+
+        class _Capture(logging.Handler):
+            def emit(self, record):
+                records.append(record)
+
+        logger = logging.getLogger('flask_cors.extension')
+        handler = _Capture(level=logging.WARNING)
+        logger.addHandler(handler)
+        try:
+            CORS(
+                Flask(__name__),
+                supports_credentials=True,
+                resources={r'/api/*': {'origins': ['https://example.com']}},
+            )
+        finally:
+            logger.removeHandler(handler)
+        self.assertEqual(records, [])
+
+
 if __name__ == "__main__":
     unittest.main()
