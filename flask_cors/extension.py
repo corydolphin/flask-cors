@@ -43,26 +43,35 @@ class CORS:
     3. App level configuration settings (e.g. CORS_*)
     4. Default settings
 
-    Note: as it is possible for multiple regular expressions to match a
-    resource path, the regular expressions are first sorted by length,
-    from longest to shortest, in order to attempt to match the most
-    specific regular expression. This allows the definition of a
-    number of specific resource options, with a wildcard fallback
-    for all other resources.
+    Note: when ``resources`` is a dictionary and multiple patterns can match a
+    request path, patterns are sorted with static (literal) paths first,
+    followed by regular expressions ordered by specificity (path segment count,
+    then pattern length), treating compiled and string regexes uniformly. This
+    allows defining specific resource policies alongside a wildcard fallback
+    for other resources.
 
     :param resources:
-        The series of regular expression and (optionally) associated CORS
-        options to be applied to the given resource path.
+        The series of path patterns and (optionally) associated CORS options to
+        be applied to the given resource path.
 
-        If the argument is a dictionary, it's keys must be regular expressions,
-        and the values must be a dictionary of kwargs, identical to the kwargs
-        of this function.
+        If the argument is a dictionary, its keys must be path patterns
+        (literal strings or regular expressions), and the values must be a
+        dictionary of kwargs, identical to the kwargs of this function.
 
-        If the argument is a list, it is expected to be a list of regular
-        expressions, for which the app-wide configured options are applied.
+        If the argument is a list, it is expected to be a list of path
+        patterns, for which the app-wide configured options are applied.
 
-        If the argument is a string, it is expected to be a regular expression
+        If the argument is a string, it is expected to be a path pattern
         for which the app-wide configured options are applied.
+
+        **Note:** Literal paths (strings without regex metacharacters) match
+        the exact normalized request path, case-sensitively. Regular expression
+        resource paths are matched from the start of the path
+        (``re.Pattern.match``, i.e. prefix matching) so patterns such as
+        ``r"/api/*"`` match ``/api/v1/users``. Add an explicit end anchor
+        ``$`` (or ``\\Z``) (e.g. ``r"/api/v[12]/public$"``) if you do not want
+        a regex resource rule to match sibling routes such as
+        ``/api/v1/public_admin``.
 
         Default : Match all and apply app-level configuration
 
@@ -74,16 +83,13 @@ class CORS:
         or else an asterisk. Regular expressions must match the entire
         ``Origin`` header (not just a prefix).
 
-        ..  note::
-
-            Origins must include the scheme and the port (if not the default
-            port), e.g.,
-            ``CORS(app, origins=["http://localhost:8000", "https://example.com"])``.
-
-            When using regular expressions, escape literal dots and other
-            metacharacters (e.g., ``r"https://.*\\.example\\.com"`` rather than
-            ``r"https://.*.example.com"``), and do not use glob syntax such as
-            ``"http://localhost:*"`` (use ``r"http://localhost:\\d+"`` instead).
+        **Note:** Origins must include the scheme and the port (if not the
+        default port), e.g.,
+        ``CORS(app, origins=["http://localhost:8000", "https://example.com"])``.
+        When using regular expressions, escape literal dots and other
+        metacharacters (e.g., ``r"https://.*\\.example\\.com"`` rather than
+        ``r"https://.*.example.com"``), and do not use glob syntax such as
+        ``"http://localhost:*"`` (use ``r"http://localhost:\\d+"`` instead).
 
         Default : '*'
     :type origins: list, string or regex
