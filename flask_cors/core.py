@@ -181,14 +181,17 @@ def parse_resources(resources: ResourceSpec) -> list[tuple[ResourcePattern, dict
         resource_pairs = [(re_fix(k), v) for k, v in resources.items()]
 
         # Sort patterns with static (literal) paths first, then by regex specificity
+        # (segment count, then pattern length), treating compiled and string
+        # regexes uniformly so a broad compiled pattern cannot shadow a more
+        # specific string regex.
         def sort_key(pair: tuple[ResourcePattern, Any]) -> tuple[int, int, int, int]:
             pattern, _ = pair
             if isinstance(pattern, re.Pattern):
-                return (1, 0, -pattern.pattern.count("/"), -len(pattern.pattern))
+                return (1, -pattern.pattern.count("/"), -len(pattern.pattern), 0)
             elif probably_regex(pattern):
-                return (1, 1, -pattern.count("/"), -len(pattern))
+                return (1, -pattern.count("/"), -len(pattern), 1)
             else:
-                return (0, 0, -pattern.count("/"), -len(pattern))
+                return (0, -pattern.count("/"), -len(pattern), 0)
 
         resource_pairs.sort(key=sort_key)
 

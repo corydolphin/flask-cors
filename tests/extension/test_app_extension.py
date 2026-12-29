@@ -513,5 +513,42 @@ class AppExtensionOriginFullmatch(FlaskCorsTestCase):
             self.assertIsNone(response.headers.get(ACL_CREDENTIALS))
 
 
+class AppExtensionMixedResourceRegexSorting(FlaskCorsTestCase):
+    '''
+        Ensures a broad compiled regex resource pattern cannot shadow a more
+        specific string regex resource pattern.
+    '''
+
+    def setUp(self):
+        self.app = Flask(__name__)
+        CORS(
+            self.app,
+            resources={
+                re.compile(r'/.*'): {'origins': '*'},
+                r'/api/v1/admin/*': {'origins': 'https://admin.example.com'},
+            },
+        )
+
+        @self.app.route('/api/v1/admin/users')
+        def admin_users():
+            return 'admin'
+
+        @self.app.route('/public')
+        def public():
+            return 'public'
+
+        self.client = self.app.test_client()
+
+    def test_specific_string_regex_beats_broad_compiled_regex(self):
+        evil_resp = self.client.get('/api/v1/admin/users', headers={'Origin': 'https://evil.test'})
+        self.assertIsNone(evil_resp.headers.get(ACL_ORIGIN))
+
+        admin_resp = self.client.get('/api/v1/admin/users', headers={'Origin': 'https://admin.example.com'})
+        self.assertEqual(admin_resp.headers.get(ACL_ORIGIN), 'https://admin.example.com')
+
+        public_resp = self.client.get('/public', headers={'Origin': 'https://evil.test'})
+        self.assertEqual(public_resp.headers.get(ACL_ORIGIN), 'https://evil.test')
+
+
 if __name__ == "__main__":
     unittest.main()
