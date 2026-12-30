@@ -360,7 +360,9 @@ def get_cors_headers(
         ):
             headers.add("Vary", "Origin")
 
-    return MultiDict((k, v) for k, v in headers.items() if v)
+        # Keep legitimate falsy values such as max_age=0; drop only unset
+    # (None) and empty-string headers.
+    return MultiDict((k, v) for k, v in headers.items() if v is not None and v != "")
 
 
 def set_cors_headers(resp: Response, options: _ComputedCorsOptions) -> Response:
