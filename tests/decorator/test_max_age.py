@@ -35,6 +35,11 @@ class MaxAgeTestCase(FlaskCorsTestCase):
         def test_time_delta():
             return 'Open!'
 
+        @self.app.route('/test_zero')
+        @cross_origin(max_age=0)
+        def test_zero():
+            return 'Open!'
+
     def test_defaults(self):
         ''' By default, no max-age headers should be returned
         '''
@@ -54,6 +59,13 @@ class MaxAgeTestCase(FlaskCorsTestCase):
         '''
         resp = self.preflight('/test_time_delta', origin='www.example.com')
         self.assertEqual(resp.headers.get(ACL_MAX_AGE), '600')
+
+
+    def test_zero(self):
+        ''' max_age=0 should send Access-Control-Max-Age: 0
+        '''
+        resp = self.preflight('/test_zero', origin='www.example.com')
+        self.assertEqual(resp.headers.get(ACL_MAX_AGE), '0')
 
 
 if __name__ == "__main__":
