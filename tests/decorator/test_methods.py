@@ -57,5 +57,12 @@ class MethodsCase(FlaskCorsTestCase):
         res = self.get('/test_methods_defined', origin='www.example.com')
         self.assertFalse(ACL_METHODS in res.headers)
 
+    def test_preflight_method_must_match_complete_token(self):
+        # 'POS' and 'OST' are substrings of the configured 'POST', but they
+        # are not themselves allowed methods.
+        for method in ('POS', 'OST', 'P'):
+            res = self.preflight('/test_methods_defined', method, origin='www.example.com')
+            self.assertFalse(ACL_METHODS in res.headers, method)
+
 if __name__ == "__main__":
     unittest.main()
