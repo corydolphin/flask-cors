@@ -311,7 +311,12 @@ def get_cors_headers(
     # entries before the result is returned.
     headers: MultiDict[str, str | int | None] = MultiDict()
 
-    if not origins_to_set:  # CORS is not enabled for this route
+    if not origins_to_set:
+        # The CORS headers are left out because of the request's Origin header
+        # (or because there is none), so a cache must not reuse this response
+        # for an allowed origin.
+        if options.vary_header:
+            headers["Vary"] = "Origin"
         return headers
 
     headers.setlist(ACL_ORIGIN, origins_to_set)
@@ -390,6 +395,9 @@ def set_cors_headers(resp: Response, options: _ComputedCorsOptions) -> Response:
     LOG.debug("Settings CORS headers: %s", str(headers_to_set))
 
     for k, v in headers_to_set.items():
+        # Error responses can be evaluated more than once, see CORS.init_app.
+        if k == "Vary" and v in resp.headers.getlist(k):
+            continue
         resp.headers.add(k, v)
 
     return resp

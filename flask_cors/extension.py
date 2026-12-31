@@ -151,6 +151,8 @@ class CORS:
         dynamically generated (e.g. when there is more than one allowed
         origin, and an Origin than '*' is returned) informs CDNs and other
         caches that the CORS headers are dynamic, and cannot be cached.
+        It is also set when the CORS headers are left out because the request's
+        Origin is missing or not allowed.
 
         If False, the Vary header will never be injected or altered.
 

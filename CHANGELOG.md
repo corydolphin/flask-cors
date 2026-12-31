@@ -12,6 +12,7 @@
 * Add `SECURITY.md` with private vulnerability disclosure instructions ([#341](https://github.com/corydolphin/flask-cors/issues/341)).
 
 ### Other Changes
+* Send `Vary: Origin` when the CORS headers are left out because the request's `Origin` is missing or not allowed. Previously, a cache could store such a response and reuse it for an allowed origin, which the browser then blocked.
 * Fix `mypy --strict` rejecting `CORS(blueprint)` / `init_app(blueprint)`. The `app` parameter is now typed as `Flask | Blueprint | None`, restoring Blueprint support broken in 6.0.4 ([#410](https://github.com/corydolphin/flask-cors/issues/410)). A type-checking regression test guards this going forward.
 * Add full type annotations and a `py.typed` marker. The package now passes `mypy --strict`, checked in CI.
 * Type the keyword arguments to `CORS`, `init_app`, and `cross_origin` so invalid options are caught by type checkers.
