@@ -153,6 +153,29 @@ class ExceptionInterceptionDefaultTestCase(FlaskCorsTestCase):
             self.assertFalse(ACL_ORIGIN in resp.headers)
 
 
+class ExceptionInterceptionVaryTestCase(FlaskCorsTestCase):
+    def setUp(self):
+        self.app = Flask(__name__)
+        CORS(self.app, origins=['http://foo.com', 'http://bar.com'])
+        add_routes(self.app)
+
+    def test_vary_header_added_once(self):
+        '''
+            Error responses pass through the intercepted exception handler and
+            the after_request function, but need only one Vary:Origin header.
+        '''
+        for path, status in (
+            ('/test_acl_abort_404', 404),
+            ('/test_acl_uncaught_exception_500', 500),
+            ('/unknown_path', 404),
+        ):
+            for origin in 'http://foo.com', 'http://evil.com':
+                resp = self.get(path, origin=origin)
+                self.assertEqual(resp.status_code, status)
+                self.assertEqual(ACL_ORIGIN in resp.headers, origin == 'http://foo.com')
+                self.assertEqual(resp.headers.getlist('Vary'), ['Origin'])
+
+
 class NoExceptionInterceptionTestCase(ExceptionInterceptionDefaultTestCase):
 
     def setUp(self):
